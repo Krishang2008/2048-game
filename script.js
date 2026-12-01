@@ -1,5 +1,7 @@
 const SIZE = 4;
 const BEST_KEY = "2048-best-score";
+const PLAYER_KEY = "2048-player-profile";
+const API_URL = "/api/leaderboard";
 
 let grid = [];
 let score = 0;
@@ -8,6 +10,15 @@ let hasWon = false;
 let keepPlaying = false;
 let nextTileId = 1;
 let history = [];
+
+// Player & leaderboard state
+let playerProfile = loadStoredPlayer();
+let playerVerified = false;
+let lastSyncedScore = -1;
+let lastSyncedTile = 0;
+let syncTimer = null;
+let isSyncing = false;
+let pendingSync = false;
 
 const gridBgEl = document.getElementById("grid-bg");
 const tileLayerEl = document.getElementById("tile-layer");
@@ -20,6 +31,289 @@ const overlayTitleEl = document.getElementById("overlay-title");
 const overlaySubtitleEl = document.getElementById("overlay-subtitle");
 const keepPlayingBtn = document.getElementById("keep-playing-btn");
 const retryBtn = document.getElementById("retry-btn");
+
+const activePlayerNameEl = document.getElementById("active-player-name");
+const playerRankPillEl = document.getElementById("player-rank-pill");
+const switchPlayerBtn = document.getElementById("switch-player-btn");
+const leaderboardBodyEl = document.getElementById("leaderboard-body");
+const leaderboardMetaEl = document.getElementById("leaderboard-meta");
+const leaderboardErrorEl = document.getElementById("leaderboard-error");
+const syncStatusEl = document.getElementById("sync-status");
+const refreshLeaderboardBtn = document.getElementById("refresh-leaderboard-btn");
+
+const nameGateModalEl = document.getElementById("name-gate-modal");
+const nameGateFormEl = document.getElementById("name-gate-form");
+const playerNameInputEl = document.getElementById("player-name-input");
+const nameGateErrorEl = document.getElementById("name-gate-error");
+const nameSubmitBtnEl = document.getElementById("name-submit-btn");
+const peekLeaderboardBtnEl = document.getElementById("peek-leaderboard-btn");
+
+function loadStoredPlayer() {
+    try {
+        const raw = localStorage.getItem(PLAYER_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed?.playerName && parsed?.playerToken) return parsed;
+    } catch {
+        // Ignore corrupted localStorage entry.
+    }
+    return null;
+}
+
+function saveStoredPlayer(profile) {
+    playerProfile = profile;
+    if (profile) {
+        localStorage.setItem(PLAYER_KEY, JSON.stringify(profile));
+    } else {
+        localStorage.removeItem(PLAYER_KEY);
+    }
+}
+
+function isPlayerReady() {
+    return Boolean(playerProfile?.playerName && playerProfile?.playerToken && playerVerified);
+}
+
+function updatePlayerBar(me = null) {
+    if (isPlayerReady()) {
+        activePlayerNameEl.textContent = playerProfile.playerName;
+        switchPlayerBtn.textContent = "New Player";
+        if (me?.rank) {
+            playerRankPillEl.textContent = `Rank #${me.rank}`;
+            playerRankPillEl.classList.remove("hidden");
+        } else {
+            playerRankPillEl.classList.add("hidden");
+        }
+    } else {
+        activePlayerNameEl.textContent = "Not set";
+        playerRankPillEl.classList.add("hidden");
+        switchPlayerBtn.textContent = "Enter Name";
+    }
+}
+
+function openNameGate(message = "") {
+    nameGateModalEl.classList.remove("hidden");
+    if (message) {
+        nameGateErrorEl.textContent = message;
+        nameGateErrorEl.classList.remove("hidden");
+    } else {
+        nameGateErrorEl.textContent = "";
+        nameGateErrorEl.classList.add("hidden");
+    }
+    setTimeout(() => playerNameInputEl.focus(), 50);
+}
+
+function closeNameGate() {
+    nameGateModalEl.classList.add("hidden");
+    nameGateErrorEl.textContent = "";
+    nameGateErrorEl.classList.add("hidden");
+}
+
+function showLeaderboardError(msg = "") {
+    if (msg) {
+        leaderboardErrorEl.textContent = msg;
+        leaderboardErrorEl.classList.remove("hidden");
+    } else {
+        leaderboardErrorEl.textContent = "";
+        leaderboardErrorEl.classList.add("hidden");
+    }
+}
+
+function renderLeaderboard(data) {
+    showLeaderboardError("");
+    const players = data.players || [];
+    const totalPlayers = data.totalPlayers ?? players.length;
+    leaderboardMetaEl.textContent =
+        totalPlayers === 1 ? "1 registered player" : `${totalPlayers} registered players`;
+
+    if (data.me && isPlayerReady() && data.me.bestScore > bestScore) {
+        bestScore = data.me.bestScore;
+        localStorage.setItem(BEST_KEY, String(bestScore));
+        bestScoreEl.textContent = bestScore;
+    }
+    updatePlayerBar(data.me || null);
+
+    leaderboardBodyEl.innerHTML = "";
+    if (players.length === 0) {
+        const row = document.createElement("tr");
+        const cell = document.createElement("td");
+        cell.colSpan = 4;
+        cell.className = "empty-row";
+        cell.textContent = "No players yet. Be the first to claim a name!";
+        row.appendChild(cell);
+        leaderboardBodyEl.appendChild(row);
+        return;
+    }
+
+    const activeLower = playerProfile?.playerName?.toLowerCase() || "";
+    players.forEach((entry) => {
+        const row = document.createElement("tr");
+        if (activeLower && entry.playerName.toLowerCase() === activeLower) {
+            row.className = "is-me";
+        }
+
+        const rankCell = document.createElement("td");
+        rankCell.textContent = entry.rank;
+
+        const nameCell = document.createElement("td");
+        nameCell.textContent = entry.playerName;
+
+        const tileCell = document.createElement("td");
+        tileCell.textContent = entry.bestTile;
+
+        const scoreCell = document.createElement("td");
+        scoreCell.textContent = entry.bestScore.toLocaleString();
+
+        row.append(rankCell, nameCell, tileCell, scoreCell);
+        leaderboardBodyEl.appendChild(row);
+    });
+}
+
+async function fetchLeaderboard({ verifyPlayer = false } = {}) {
+    try {
+        const params = new URLSearchParams();
+        if (playerProfile?.playerName) {
+            params.set("name", playerProfile.playerName);
+            if (verifyPlayer && playerProfile.playerToken) {
+                params.set("token", playerProfile.playerToken);
+            }
+        }
+        const query = params.toString();
+        const res = await fetch(query ? `${API_URL}?${query}` : API_URL, { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Unable to fetch leaderboard.");
+
+        if (verifyPlayer && playerProfile) {
+            playerVerified = Boolean(data.verified);
+            if (!playerVerified) {
+                saveStoredPlayer(null);
+                openNameGate("Your previous player session expired. Please choose a new unique name.");
+            } else {
+                lastSyncedScore = data.me?.bestScore ?? 0;
+                lastSyncedTile = data.me?.bestTile ?? 2;
+                closeNameGate();
+            }
+        }
+
+        renderLeaderboard(data);
+    } catch (err) {
+        console.error("Leaderboard load error:", err);
+        leaderboardMetaEl.textContent = "Leaderboard unavailable";
+        showLeaderboardError(err.message || "Could not load leaderboard.");
+        if (verifyPlayer && !isPlayerReady()) {
+            openNameGate();
+        }
+    }
+}
+
+async function registerPlayerName(rawName) {
+    const cleanName = rawName.trim().replace(/\s+/g, " ");
+    if (cleanName.length < 2 || cleanName.length > 20) {
+        throw new Error("Player name must be between 2 and 20 characters.");
+    }
+
+    nameSubmitBtnEl.disabled = true;
+    nameSubmitBtnEl.textContent = "Checking name...";
+
+    try {
+        const res = await fetch(API_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ playerName: cleanName })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            throw new Error(data.error || "Could not register player name.");
+        }
+
+        saveStoredPlayer({
+            playerName: data.playerName,
+            playerToken: data.playerToken
+        });
+        playerVerified = true;
+        lastSyncedScore = 0;
+        lastSyncedTile = 2;
+        bestScore = 0;
+        localStorage.setItem(BEST_KEY, "0");
+
+        closeNameGate();
+        startNewGame();
+        renderLeaderboard(data);
+        syncStatusEl.textContent = "Ready";
+    } finally {
+        nameSubmitBtnEl.disabled = false;
+        nameSubmitBtnEl.textContent = "Start Playing";
+    }
+}
+
+function getMaxTile() {
+    let max = 2;
+    for (let r = 0; r < SIZE; r++) {
+        for (let c = 0; c < SIZE; c++) {
+            const val = grid[r][c]?.value || 0;
+            if (val > max) max = val;
+        }
+    }
+    return max;
+}
+
+function scheduleScoreSync(immediate = false) {
+    if (!isPlayerReady()) return;
+    const maxTile = getMaxTile();
+    if (score <= lastSyncedScore && maxTile <= lastSyncedTile) return;
+
+    clearTimeout(syncTimer);
+    if (immediate) {
+        flushScoreSync();
+    } else {
+        syncStatusEl.textContent = "Saving...";
+        syncTimer = setTimeout(() => flushScoreSync(), 650);
+    }
+}
+
+async function flushScoreSync({ keepalive = false } = {}) {
+    if (!isPlayerReady()) return;
+    const maxTile = getMaxTile();
+    if (score <= lastSyncedScore && maxTile <= lastSyncedTile) return;
+
+    if (isSyncing) {
+        pendingSync = true;
+        return;
+    }
+
+    isSyncing = true;
+    const sentScore = score;
+    const sentTile = maxTile;
+
+    try {
+        const res = await fetch(API_URL, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            keepalive,
+            body: JSON.stringify({
+                playerName: playerProfile.playerName,
+                playerToken: playerProfile.playerToken,
+                score: sentScore,
+                maxTile: sentTile
+            })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Sync failed.");
+
+        lastSyncedScore = Math.max(lastSyncedScore, data.bestScore ?? sentScore);
+        lastSyncedTile = Math.max(lastSyncedTile, data.bestTile ?? sentTile);
+        syncStatusEl.textContent = "Synced";
+        renderLeaderboard(data);
+    } catch (err) {
+        console.error("Score sync error:", err);
+        syncStatusEl.textContent = "Sync failed";
+    } finally {
+        isSyncing = false;
+        if (pendingSync) {
+            pendingSync = false;
+            flushScoreSync();
+        }
+    }
+}
 
 function initBoardBackground() {
     gridBgEl.innerHTML = "";
@@ -108,6 +402,10 @@ function getLineCoords(index, direction) {
 }
 
 function move(direction) {
+    if (!isPlayerReady()) {
+        openNameGate("Enter a unique player name first to start playing.");
+        return;
+    }
     if (!overlayEl.classList.contains("hidden")) return;
 
     const prevGrid = cloneGrid(grid);
@@ -143,9 +441,13 @@ function move(direction) {
     spawnTile();
     render();
 
-    if (hasWon && !keepPlaying) {
+    const wonNow = hasWon && !keepPlaying;
+    const gameOverNow = !wonNow && !hasAvailableMoves();
+    scheduleScoreSync(wonNow || gameOverNow);
+
+    if (wonNow) {
         showOverlay("You Win!", "You reached the 2048 tile!", true);
-    } else if (!hasAvailableMoves()) {
+    } else if (gameOverNow) {
         showOverlay("Game Over!", `Final Score: ${score}`, false);
     }
 }
@@ -163,7 +465,7 @@ function hasAvailableMoves() {
 }
 
 function undo() {
-    if (history.length === 0) return;
+    if (!isPlayerReady() || history.length === 0) return;
     const prev = history.pop();
     grid = prev.grid;
     score = prev.score;
@@ -188,7 +490,7 @@ function hideOverlay() {
 function render() {
     scoreEl.textContent = score;
     bestScoreEl.textContent = bestScore;
-    undoBtn.disabled = history.length === 0;
+    undoBtn.disabled = !isPlayerReady() || history.length === 0;
 
     const existingNodes = new Map();
     tileLayerEl.querySelectorAll(".tile").forEach((el) => {
@@ -227,8 +529,49 @@ function render() {
     });
 }
 
+// Name gate handlers
+nameGateFormEl.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    nameGateErrorEl.classList.add("hidden");
+    try {
+        await registerPlayerName(playerNameInputEl.value);
+    } catch (err) {
+        nameGateErrorEl.textContent = err.message;
+        nameGateErrorEl.classList.remove("hidden");
+        playerNameInputEl.focus();
+    }
+});
+
+peekLeaderboardBtnEl.addEventListener("click", () => {
+    closeNameGate();
+    document.querySelector(".leaderboard-panel").scrollIntoView({ behavior: "smooth" });
+});
+
+switchPlayerBtn.addEventListener("click", () => {
+    if (!isPlayerReady()) {
+        openNameGate();
+        return;
+    }
+    const confirmed = window.confirm(
+        `Your current name "${playerProfile?.playerName}" stays permanently reserved on the leaderboard and cannot be reused. Switch to a brand-new unique name?`
+    );
+    if (!confirmed) return;
+    saveStoredPlayer(null);
+    playerVerified = false;
+    lastSyncedScore = -1;
+    lastSyncedTile = 0;
+    bestScore = 0;
+    localStorage.setItem(BEST_KEY, "0");
+    updatePlayerBar();
+    startNewGame();
+    openNameGate();
+});
+
+refreshLeaderboardBtn.addEventListener("click", () => fetchLeaderboard());
+
 // Keyboard controls
 window.addEventListener("keydown", (e) => {
+    if (!nameGateModalEl.classList.contains("hidden")) return;
     const keyMap = {
         ArrowLeft: "left", a: "left", A: "left",
         ArrowRight: "right", d: "right", D: "right",
@@ -265,12 +608,36 @@ boardEl.addEventListener("touchend", (e) => {
 }, { passive: true });
 
 undoBtn.addEventListener("click", undo);
-newGameBtn.addEventListener("click", startNewGame);
+newGameBtn.addEventListener("click", () => {
+    if (!isPlayerReady()) {
+        openNameGate("Enter a unique player name first to start playing.");
+        return;
+    }
+    startNewGame();
+});
 retryBtn.addEventListener("click", startNewGame);
 keepPlayingBtn.addEventListener("click", () => {
     keepPlaying = true;
     hideOverlay();
 });
 
+window.addEventListener("pagehide", () => {
+    flushScoreSync({ keepalive: true });
+});
+
+setInterval(() => {
+    if (!document.hidden) fetchLeaderboard();
+}, 15000);
+
+// Initialize
 initBoardBackground();
 startNewGame();
+updatePlayerBar();
+
+if (playerProfile) {
+    closeNameGate();
+    fetchLeaderboard({ verifyPlayer: true });
+} else {
+    openNameGate();
+    fetchLeaderboard();
+}

@@ -3,54 +3,126 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>2048</title>
+    <title>2048 — Global Leaderboard</title>
     <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-    <main class="game-container">
-        <header class="header">
-            <div class="title-block">
-                <h1>2048</h1>
-                <p class="subtitle">Join the tiles, get to <strong>2048!</strong></p>
-            </div>
-            <div class="scores">
-                <div class="score-box">
-                    <span class="score-label">SCORE</span>
-                    <span id="score" class="score-value">0</span>
+    <main class="app-layout">
+        <section class="game-container">
+            <header class="header">
+                <div class="title-block">
+                    <h1>2048</h1>
+                    <p class="subtitle">Join the tiles, get to <strong>2048!</strong></p>
                 </div>
-                <div class="score-box">
-                    <span class="score-label">BEST</span>
-                    <span id="best-score" class="score-value">0</span>
+                <div class="scores">
+                    <div class="score-box">
+                        <span class="score-label">SCORE</span>
+                        <span id="score" class="score-value">0</span>
+                    </div>
+                    <div class="score-box">
+                        <span class="score-label">BEST</span>
+                        <span id="best-score" class="score-value">0</span>
+                    </div>
                 </div>
+            </header>
+
+            <div class="player-bar">
+                <div class="player-badge">
+                    <span class="player-dot" aria-hidden="true"></span>
+                    <span>Player: <strong id="active-player-name">Not set</strong></span>
+                    <span id="player-rank-pill" class="rank-pill hidden"></span>
+                </div>
+                <button id="switch-player-btn" class="btn-link" type="button" title="Your current name stays permanently reserved">Enter Name</button>
             </div>
-        </header>
 
-        <div class="controls">
-            <p class="hint">Use <strong>Arrow keys</strong>, <strong>WASD</strong>, or <strong>swipe</strong>.</p>
-            <div class="buttons">
-                <button id="undo-btn" class="btn btn-secondary" type="button" disabled>Undo</button>
-                <button id="new-game-btn" class="btn btn-primary" type="button">New Game</button>
-            </div>
-        </div>
-
-        <section class="board-wrapper" aria-label="2048 Game Board">
-            <div id="grid-bg" class="grid-bg" aria-hidden="true"></div>
-            <div id="tile-layer" class="tile-layer"></div>
-
-            <div id="overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="overlay-title">
-                <h2 id="overlay-title">Game Over!</h2>
-                <p id="overlay-subtitle"></p>
-                <div class="overlay-actions">
-                    <button id="keep-playing-btn" class="btn btn-secondary hidden" type="button">Keep Playing</button>
-                    <button id="retry-btn" class="btn btn-primary" type="button">Try Again</button>
+            <div class="controls">
+                <p class="hint">Use <strong>Arrow keys</strong>, <strong>WASD</strong>, or <strong>swipe</strong>.</p>
+                <div class="buttons">
+                    <button id="undo-btn" class="btn btn-secondary" type="button" disabled>Undo</button>
+                    <button id="new-game-btn" class="btn btn-primary" type="button">New Game</button>
                 </div>
             </div>
+
+            <section class="board-wrapper" aria-label="2048 Game Board">
+                <div id="grid-bg" class="grid-bg" aria-hidden="true"></div>
+                <div id="tile-layer" class="tile-layer"></div>
+
+                <div id="overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="overlay-title">
+                    <h2 id="overlay-title">Game Over!</h2>
+                    <p id="overlay-subtitle"></p>
+                    <div class="overlay-actions">
+                        <button id="keep-playing-btn" class="btn btn-secondary hidden" type="button">Keep Playing</button>
+                        <button id="retry-btn" class="btn btn-primary" type="button">Try Again</button>
+                    </div>
+                </div>
+            </section>
         </section>
+
+        <aside class="leaderboard-panel" aria-label="Global Leaderboard">
+            <div class="leaderboard-header">
+                <div>
+                    <h2>Global Leaderboard</h2>
+                    <p id="leaderboard-meta" class="leaderboard-meta">Loading players...</p>
+                </div>
+                <div class="leaderboard-actions">
+                    <span id="sync-status" class="sync-status" aria-live="polite"></span>
+                    <button id="refresh-leaderboard-btn" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+                </div>
+            </div>
+
+            <div id="leaderboard-error" class="leaderboard-alert hidden" role="alert"></div>
+
+            <div class="leaderboard-list-wrap">
+                <table class="leaderboard-table">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>Player</th>
+                            <th>Tile</th>
+                            <th>Best</th>
+                        </tr>
+                    </thead>
+                    <tbody id="leaderboard-body">
+                        <tr>
+                            <td colspan="4" class="empty-row">Loading leaderboard...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </aside>
+
         <footer class="creator-footer">
             Created with <span class="heart">❤️</span> by
             <span class="creator-name">Krigun</span>
         </footer>
     </main>
+
+    <div id="name-gate-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="name-gate-title">
+        <div class="modal-card">
+            <h2 id="name-gate-title">Enter Your Player Name</h2>
+            <p class="modal-desc">
+                Choose a <strong>unique name</strong> before playing. Once a name is claimed, it cannot be used again by anyone else, and your scores will auto-sync to the global leaderboard.
+            </p>
+            <form id="name-gate-form" novalidate>
+                <label class="field-label" for="player-name-input">Unique Player Name</label>
+                <input
+                    id="player-name-input"
+                    class="name-input"
+                    type="text"
+                    placeholder="e.g. TileMaster99"
+                    minlength="2"
+                    maxlength="20"
+                    autocomplete="nickname"
+                    required
+                />
+                <p id="name-gate-error" class="form-error hidden" role="alert"></p>
+                <div class="modal-actions">
+                    <button id="name-submit-btn" class="btn btn-primary btn-full" type="submit">Start Playing</button>
+                    <button id="peek-leaderboard-btn" class="btn btn-secondary btn-full" type="button">View Leaderboard First</button>
+                </div>
+            </form>
+        </div>
+    </div>
 
     <script src="script.js"></script>
 </body>
