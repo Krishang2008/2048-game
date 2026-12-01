@@ -1,6 +1,6 @@
 import { neon } from "@neondatabase/serverless";
 import { metric } from "@vercel/functions";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 
 const LEADERBOARD_LIMIT = 50;
 let schemaReadyPromise = null;
@@ -43,11 +43,16 @@ async function ensureSchema(sql) {
                 CREATE TABLE IF NOT EXISTS leaderboard_players (
                     name_key TEXT PRIMARY KEY,
                     player_name TEXT NOT NULL,
+                    password_hash TEXT,
                     player_token TEXT NOT NULL,
                     best_score INTEGER NOT NULL DEFAULT 0,
                     best_tile INTEGER NOT NULL DEFAULT 2,
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 )
+            `;
+            await sql`
+                ALTER TABLE leaderboard_players
+                ADD COLUMN IF NOT EXISTS password_hash TEXT
             `;
             await sql`
                 CREATE INDEX IF NOT EXISTS leaderboard_players_rank_idx
@@ -73,6 +78,30 @@ function normalizePlayerName(raw) {
         displayName,
         nameKey: displayName.toLowerCase()
     };
+}
+
+function validatePassword(raw) {
+    const password = String(raw || "");
+    if (password.length < 4 || password.length > 100) {
+        return { error: "Password must be between 4 and 100 characters." };
+    }
+    return { password };
+}
+
+function hashPassword(password) {
+    const salt = randomBytes(16).toString("hex");
+    const derived = scryptSync(password, salt, 64).toString("hex");
+    return `${salt}:${derived}`;
+}
+
+function verifyPassword(password, storedHash) {
+    if (!storedHash || !storedHash.includes(":")) return false;
+    const [salt, expectedHex] = storedHash.split(":");
+    if (!salt || !expectedHex) return false;
+    const derived = scryptSync(password, salt, 64);
+    const expected = Buffer.from(expectedHex, "hex");
+    if (derived.length !== expected.length) return false;
+    return timingSafeEqual(derived, expected);
 }
 
 function parseNonNegativeInt(value, fallback = 0) {
@@ -179,18 +208,72 @@ export async function POST(request) {
     const startedAt = performance.now();
     try {
         const body = await request.json().catch(() => ({}));
-        const parsed = normalizePlayerName(body.playerName);
-        if (parsed.error) {
-            return jsonResponse({ error: parsed.error }, 400);
+        const mode = body.mode === "login" ? "login" : "register";
+
+        const parsedName = normalizePlayerName(body.playerName);
+        if (parsedName.error) {
+            return jsonResponse({ error: parsedName.error }, 400);
+        }
+
+        const parsedPassword = validatePassword(body.password);
+        if (parsedPassword.error) {
+            return jsonResponse({ error: parsedPassword.error }, 400);
         }
 
         const sql = getSql();
         await ensureSchema(sql);
 
+        if (mode === "login") {
+            const found = await sql`
+                SELECT player_name AS "playerName", password_hash AS "passwordHash", best_score AS "bestScore", best_tile AS "bestTile"
+                FROM leaderboard_players
+                WHERE name_key = ${parsedName.nameKey}
+                LIMIT 1
+            `;
+
+            if (found.length === 0) {
+                metric("leaderboard.login", 1, { outcome: "not_found" });
+                return jsonResponse(
+                    { error: "No player found with that name. Switch to New Player to create it." },
+                    404
+                );
+            }
+
+            const player = found[0];
+            if (!verifyPassword(parsedPassword.password, player.passwordHash)) {
+                metric("leaderboard.login", 1, { outcome: "invalid_password" });
+                return jsonResponse(
+                    { error: "Incorrect password for this player name." },
+                    401
+                );
+            }
+
+            const playerToken = randomUUID();
+            await sql`
+                UPDATE leaderboard_players
+                SET player_token = ${playerToken}
+                WHERE name_key = ${parsedName.nameKey}
+            `;
+
+            const payload = await fetchLeaderboardPayload(sql, parsedName.nameKey, playerToken);
+            metric("leaderboard.login", 1, { outcome: "success" });
+            return jsonResponse(
+                {
+                    playerName: player.playerName,
+                    playerToken,
+                    bestScore: player.bestScore,
+                    bestTile: player.bestTile,
+                    ...payload
+                },
+                200
+            );
+        }
+
+        const passwordHash = hashPassword(parsedPassword.password);
         const playerToken = randomUUID();
         const inserted = await sql`
-            INSERT INTO leaderboard_players (name_key, player_name, player_token, best_score, best_tile)
-            VALUES (${parsed.nameKey}, ${parsed.displayName}, ${playerToken}, 0, 2)
+            INSERT INTO leaderboard_players (name_key, player_name, password_hash, player_token, best_score, best_tile)
+            VALUES (${parsedName.nameKey}, ${parsedName.displayName}, ${passwordHash}, ${playerToken}, 0, 2)
             ON CONFLICT (name_key) DO NOTHING
             RETURNING player_name AS "playerName", best_score AS "bestScore", best_tile AS "bestTile"
         `;
@@ -198,12 +281,12 @@ export async function POST(request) {
         if (inserted.length === 0) {
             metric("leaderboard.register", 1, { outcome: "duplicate" });
             return jsonResponse(
-                { error: "This player name is already taken. Choose another unique name." },
+                { error: "This player name is already taken. Sign in under Returning Player or choose another name." },
                 409
             );
         }
 
-        const payload = await fetchLeaderboardPayload(sql, parsed.nameKey, playerToken);
+        const payload = await fetchLeaderboardPayload(sql, parsedName.nameKey, playerToken);
         metric("leaderboard.register", 1, { outcome: "success" });
         return jsonResponse(
             {
@@ -219,7 +302,7 @@ export async function POST(request) {
         console.error("POST /api/leaderboard failed:", error);
         metric("leaderboard.register", 1, { outcome: "error" });
         return jsonResponse(
-            { error: error.message || "Could not register player name." },
+            { error: error.message || "Could not process player request." },
             error.statusCode || 500
         );
     } finally {
@@ -267,7 +350,7 @@ export async function PUT(request) {
             if (existing.length === 0) {
                 return jsonResponse({ error: "Player registration not found." }, 404);
             }
-            return jsonResponse({ error: "This player name is locked to another session." }, 403);
+            return jsonResponse({ error: "Session expired or signed in elsewhere. Please sign in again." }, 403);
         }
 
         const payload = await fetchLeaderboardPayload(sql, parsed.nameKey, playerToken);
