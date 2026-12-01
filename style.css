@@ -251,3 +251,30 @@ h1 {
 .hidden {
     display: none !important;
 }
+.creator-footer {
+    margin-top: 28px;
+    font-size: 0.8rem;
+    color: var(--text-dim);
+    letter-spacing: 0.4px;
+    text-align: center;
+    user-select: none;
+    opacity: 0.65;
+    transition: opacity 0.25s ease, color 0.25s ease;
+}
+
+.creator-footer:hover {
+    opacity: 0.95;
+}
+
+.creator-footer .heart {
+    display: inline-block;
+    margin: 0 4px;
+    font-size: 0.82rem;
+    vertical-align: baseline;
+    opacity: 0.9;
+}
+
+.creator-footer .creator-name {
+    color: var(--text-main);
+    font-weight: 500;
+}
