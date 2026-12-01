@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>2048</title>
+    <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+    <main class="game-container">
+        <header class="header">
+            <div class="title-block">
+                <h1>2048</h1>
+                <p class="subtitle">Join the tiles, get to <strong>2048!</strong></p>
+            </div>
+            <div class="scores">
+                <div class="score-box">
+                    <span class="score-label">SCORE</span>
+                    <span id="score" class="score-value">0</span>
+                </div>
+                <div class="score-box">
+                    <span class="score-label">BEST</span>
+                    <span id="best-score" class="score-value">0</span>
+                </div>
+            </div>
+        </header>
+
+        <div class="controls">
+            <p class="hint">Use <strong>Arrow keys</strong>, <strong>WASD</strong>, or <strong>swipe</strong>.</p>
+            <div class="buttons">
+                <button id="undo-btn" class="btn btn-secondary" type="button" disabled>Undo</button>
+                <button id="new-game-btn" class="btn btn-primary" type="button">New Game</button>
+            </div>
+        </div>
+
+        <section class="board-wrapper" aria-label="2048 Game Board">
+            <div id="grid-bg" class="grid-bg" aria-hidden="true"></div>
+            <div id="tile-layer" class="tile-layer"></div>
+
+            <div id="overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="overlay-title">
+                <h2 id="overlay-title">Game Over!</h2>
+                <p id="overlay-subtitle"></p>
+                <div class="overlay-actions">
+                    <button id="keep-playing-btn" class="btn btn-secondary hidden" type="button">Keep Playing</button>
+                    <button id="retry-btn" class="btn btn-primary" type="button">Try Again</button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script src="script.js"></script>
+</body>
+</html>
