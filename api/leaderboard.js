@@ -6,12 +6,24 @@ const LEADERBOARD_LIMIT = 50;
 let schemaReadyPromise = null;
 
 function getDatabaseUrl() {
-    return (
+    const direct =
         process.env.DATABASE_URL ||
         process.env.POSTGRES_URL ||
+        process.env.DATABASE_URL_UNPOOLED ||
+        process.env.POSTGRES_URL_NON_POOLING ||
         process.env.POSTGRES_PRISMA_URL ||
-        ""
-    );
+        process.env.NEON_DATABASE_URL;
+    if (direct) return direct;
+
+    for (const [key, value] of Object.entries(process.env)) {
+        if (
+            value &&
+            (key.endsWith("_DATABASE_URL") || key.endsWith("_POSTGRES_URL"))
+        ) {
+            return value;
+        }
+    }
+    return "";
 }
 
 function getSql() {
