@@ -99,12 +99,16 @@
 
     <div id="name-gate-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="name-gate-title">
         <div class="modal-card">
-            <h2 id="name-gate-title">Enter Your Player Name</h2>
+            <h2 id="name-gate-title">Player Sign In</h2>
             <p class="modal-desc">
-                Choose a <strong>unique name</strong> before playing. Once a name is claimed, it cannot be used again by anyone else, and your scores will auto-sync to the global leaderboard.
+                Create a <strong>unique player name &amp; password</strong>, or sign back in with your existing ID to continue raising your score on the leaderboard.
             </p>
+            <div class="auth-tabs" role="tablist">
+                <button id="auth-tab-register" class="auth-tab active" type="button" role="tab" aria-selected="true">New Player</button>
+                <button id="auth-tab-login" class="auth-tab" type="button" role="tab" aria-selected="false">Returning Player</button>
+            </div>
             <form id="name-gate-form" novalidate>
-                <label class="field-label" for="player-name-input">Unique Player Name</label>
+                <label class="field-label" for="player-name-input">Player Name</label>
                 <input
                     id="player-name-input"
                     class="name-input"
@@ -112,12 +116,23 @@
                     placeholder="e.g. TileMaster99"
                     minlength="2"
                     maxlength="20"
-                    autocomplete="nickname"
+                    autocomplete="username"
+                    required
+                />
+                <label class="field-label field-label-spaced" for="player-password-input">Password</label>
+                <input
+                    id="player-password-input"
+                    class="name-input"
+                    type="password"
+                    placeholder="At least 4 characters"
+                    minlength="4"
+                    maxlength="100"
+                    autocomplete="new-password"
                     required
                 />
                 <p id="name-gate-error" class="form-error hidden" role="alert"></p>
                 <div class="modal-actions">
-                    <button id="name-submit-btn" class="btn btn-primary btn-full" type="submit">Start Playing</button>
+                    <button id="name-submit-btn" class="btn btn-primary btn-full" type="submit">Create ID &amp; Start Playing</button>
                     <button id="peek-leaderboard-btn" class="btn btn-secondary btn-full" type="button">View Leaderboard First</button>
                 </div>
             </form>

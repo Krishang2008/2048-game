@@ -43,10 +43,14 @@ const refreshLeaderboardBtn = document.getElementById("refresh-leaderboard-btn")
 
 const nameGateModalEl = document.getElementById("name-gate-modal");
 const nameGateFormEl = document.getElementById("name-gate-form");
+const authTabRegisterEl = document.getElementById("auth-tab-register");
+const authTabLoginEl = document.getElementById("auth-tab-login");
 const playerNameInputEl = document.getElementById("player-name-input");
+const playerPasswordInputEl = document.getElementById("player-password-input");
 const nameGateErrorEl = document.getElementById("name-gate-error");
 const nameSubmitBtnEl = document.getElementById("name-submit-btn");
 const peekLeaderboardBtnEl = document.getElementById("peek-leaderboard-btn");
+let authMode = "register";
 
 function loadStoredPlayer() {
     try {
@@ -76,7 +80,7 @@ function isPlayerReady() {
 function updatePlayerBar(me = null) {
     if (isPlayerReady()) {
         activePlayerNameEl.textContent = playerProfile.playerName;
-        switchPlayerBtn.textContent = "New Player";
+        switchPlayerBtn.textContent = "Switch Player";
         if (me?.rank) {
             playerRankPillEl.textContent = `Rank #${me.rank}`;
             playerRankPillEl.classList.remove("hidden");
@@ -86,8 +90,22 @@ function updatePlayerBar(me = null) {
     } else {
         activePlayerNameEl.textContent = "Not set";
         playerRankPillEl.classList.add("hidden");
-        switchPlayerBtn.textContent = "Enter Name";
+        switchPlayerBtn.textContent = "Sign In";
     }
+}
+
+function setAuthMode(mode) {
+    authMode = mode === "login" ? "login" : "register";
+    const isLogin = authMode === "login";
+    authTabRegisterEl.classList.toggle("active", !isLogin);
+    authTabLoginEl.classList.toggle("active", isLogin);
+    authTabRegisterEl.setAttribute("aria-selected", String(!isLogin));
+    authTabLoginEl.setAttribute("aria-selected", String(isLogin));
+    playerPasswordInputEl.autocomplete = isLogin ? "current-password" : "new-password";
+    playerPasswordInputEl.placeholder = isLogin ? "Enter your password" : "At least 4 characters";
+    nameSubmitBtnEl.textContent = isLogin ? "Sign In & Play" : "Create ID & Start Playing";
+    nameGateErrorEl.textContent = "";
+    nameGateErrorEl.classList.add("hidden");
 }
 
 function openNameGate(message = "") {
@@ -186,7 +204,8 @@ async function fetchLeaderboard({ verifyPlayer = false } = {}) {
             playerVerified = Boolean(data.verified);
             if (!playerVerified) {
                 saveStoredPlayer(null);
-                openNameGate("Your previous player session expired. Please choose a new unique name.");
+                setAuthMode("login");
+                openNameGate("Session expired or signed in elsewhere. Sign back in with your name and password.");
             } else {
                 lastSyncedScore = data.me?.bestScore ?? 0;
                 lastSyncedTile = data.me?.bestTile ?? 2;
@@ -205,24 +224,31 @@ async function fetchLeaderboard({ verifyPlayer = false } = {}) {
     }
 }
 
-async function registerPlayerName(rawName) {
+async function submitPlayerAuth(rawName, rawPassword) {
     const cleanName = rawName.trim().replace(/\s+/g, " ");
     if (cleanName.length < 2 || cleanName.length > 20) {
         throw new Error("Player name must be between 2 and 20 characters.");
     }
+    if (!rawPassword || rawPassword.length < 4) {
+        throw new Error("Password must be at least 4 characters.");
+    }
 
     nameSubmitBtnEl.disabled = true;
-    nameSubmitBtnEl.textContent = "Checking name...";
+    nameSubmitBtnEl.textContent = authMode === "login" ? "Signing in..." : "Creating ID...";
 
     try {
         const res = await fetch(API_URL, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ playerName: cleanName })
+            body: JSON.stringify({
+                mode: authMode,
+                playerName: cleanName,
+                password: rawPassword
+            })
         });
         const data = await res.json();
         if (!res.ok) {
-            throw new Error(data.error || "Could not register player name.");
+            throw new Error(data.error || "Could not sign in.");
         }
 
         saveStoredPlayer({
@@ -230,10 +256,11 @@ async function registerPlayerName(rawName) {
             playerToken: data.playerToken
         });
         playerVerified = true;
-        lastSyncedScore = 0;
-        lastSyncedTile = 2;
-        bestScore = 0;
-        localStorage.setItem(BEST_KEY, "0");
+        lastSyncedScore = data.bestScore ?? 0;
+        lastSyncedTile = data.bestTile ?? 2;
+        bestScore = data.bestScore ?? 0;
+        localStorage.setItem(BEST_KEY, String(bestScore));
+        playerPasswordInputEl.value = "";
 
         closeNameGate();
         startNewGame();
@@ -241,7 +268,7 @@ async function registerPlayerName(rawName) {
         syncStatusEl.textContent = "Ready";
     } finally {
         nameSubmitBtnEl.disabled = false;
-        nameSubmitBtnEl.textContent = "Start Playing";
+        nameSubmitBtnEl.textContent = authMode === "login" ? "Sign In & Play" : "Create ID & Start Playing";
     }
 }
 
@@ -530,11 +557,14 @@ function render() {
 }
 
 // Name gate handlers
+authTabRegisterEl.addEventListener("click", () => setAuthMode("register"));
+authTabLoginEl.addEventListener("click", () => setAuthMode("login"));
+
 nameGateFormEl.addEventListener("submit", async (e) => {
     e.preventDefault();
     nameGateErrorEl.classList.add("hidden");
     try {
-        await registerPlayerName(playerNameInputEl.value);
+        await submitPlayerAuth(playerNameInputEl.value, playerPasswordInputEl.value);
     } catch (err) {
         nameGateErrorEl.textContent = err.message;
         nameGateErrorEl.classList.remove("hidden");
@@ -552,16 +582,14 @@ switchPlayerBtn.addEventListener("click", () => {
         openNameGate();
         return;
     }
-    const confirmed = window.confirm(
-        `Your current name "${playerProfile?.playerName}" stays permanently reserved on the leaderboard and cannot be reused. Switch to a brand-new unique name?`
-    );
-    if (!confirmed) return;
     saveStoredPlayer(null);
     playerVerified = false;
     lastSyncedScore = -1;
     lastSyncedTile = 0;
     bestScore = 0;
     localStorage.setItem(BEST_KEY, "0");
+    playerPasswordInputEl.value = "";
+    setAuthMode("login");
     updatePlayerBar();
     startNewGame();
     openNameGate();

@@ -447,7 +447,35 @@ h1 {
     font-size: 0.9rem;
     line-height: 1.45;
     color: var(--text-muted);
-    margin-bottom: 16px;
+    margin-bottom: 14px;
+}
+
+.auth-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 4px;
+    border-radius: 8px;
+    margin-bottom: 14px;
+}
+
+.auth-tab {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 0.86rem;
+    font-weight: 700;
+    padding: 8px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.auth-tab.active {
+    background: #8f7a66;
+    color: var(--text-light);
 }
 
 .field-label {
@@ -455,6 +483,10 @@ h1 {
     font-size: 0.8rem;
     font-weight: 700;
     margin-bottom: 6px;
+}
+
+.field-label-spaced {
+    margin-top: 12px;
 }
 
 .name-input {
